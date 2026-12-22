@@ -16,6 +16,7 @@ import (
 	"time"
 
 	errorfamily "github.com/larsartmann/go-error-family"
+	"github.com/larsartmann/httputil"
 )
 
 const (
@@ -28,6 +29,17 @@ const (
 	// a snapshot: a still must come from a recent live stream pass, so frames
 	// older than this window are treated as absent, like a fresh stream start.
 	snapshotFrameMaxAge = 2 * time.Second
+)
+
+//nolint:gochecknoglobals // never changed at runtime; variables so that tests can shorten them
+var (
+	// streamSlotWait lets a page reload outwait its own previous stream, whose
+	// ffmpeg still needs about 0.1 s to stop when the new request arrives.
+	streamSlotWait = time.Second
+	// streamWriteTimeout is how long a viewer may block a frame. The kernel
+	// resumes a blocked write only after much of the send buffer (megabytes)
+	// has drained, so a shorter limit also cuts off viewers on slow links.
+	streamWriteTimeout = 30 * time.Second
 )
 
 var errJPEGMaxIterations error = errorfamily.NewTransient(
@@ -143,7 +155,9 @@ func (s *webServer) handleStream(
 
 	select {
 	case s.daemon.streamSema <- struct{}{}:
-	default:
+	case <-ctx.Done():
+		return
+	case <-time.After(streamSlotWait):
 		writeStreamError(responseWriter, errStreamInUse)
 
 		return
@@ -153,7 +167,7 @@ func (s *webServer) handleStream(
 
 	streamCtx, cancelStream := context.WithCancel(ctx)
 
-	controller := http.NewResponseController(responseWriter)
+	controller := viewerController(responseWriter)
 
 	events := s.daemon.broadcaster.Subscribe()
 
@@ -327,6 +341,19 @@ func (s *webServer) setupStream(
 	}
 }
 
+// viewerController returns the controller of the connection behind viewer. The
+// logging middleware's httputil.ResponseRecorder has no Unwrap method, so a
+// controller of the recorder itself cannot set deadlines.
+func viewerController(viewer io.Writer) *http.ResponseController {
+	if recorder, ok := viewer.(*httputil.ResponseRecorder); ok {
+		viewer = recorder.ResponseWriter
+	}
+
+	responseWriter, _ := viewer.(http.ResponseWriter)
+
+	return http.NewResponseController(responseWriter)
+}
+
 func (s *webServer) writeFrames(
 	responseWriter io.Writer,
 	br *bufio.Reader,
@@ -334,6 +361,15 @@ func (s *webServer) writeFrames(
 	ctx context.Context,
 ) {
 	var buf bytes.Buffer
+
+	// A viewer that stays connected but stops reading blocks Write, which
+	// neither ctx nor the disabled WriteTimeout can end: a past deadline does.
+	stalled := time.AfterFunc(streamWriteTimeout, func() {
+		if err := viewerController(responseWriter).SetWriteDeadline(time.Now()); err != nil {
+			slog.Warn("stalled stream not aborted: set write deadline failed", "err", err)
+		}
+	})
+	defer stalled.Stop()
 
 	for {
 		select {
@@ -360,6 +396,8 @@ func (s *webServer) writeFrames(
 		s.daemon.lastFrame.Set(frame)
 		recordFrame(ctx)
 
+		stalled.Reset(streamWriteTimeout)
+
 		_, headerErr := fmt.Fprintf(
 			responseWriter,
 			"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n",
@@ -380,6 +418,7 @@ func (s *webServer) writeFrames(
 		}
 
 		flusher.Flush()
+		stalled.Stop()
 	}
 }
 

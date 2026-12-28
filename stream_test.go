@@ -243,6 +243,35 @@ func TestHandleStream_FramesFromStreamSource(t *testing.T) {
 	}
 }
 
+// TestHandleStream_StaticSourceRepeatsTheLastFrameMarked pins the keepalive:
+// the hub sends only new frames, so a static source would leave a viewer with
+// one part and then silence, which a browser never finishes loading. The last
+// frame is re-sent every streamRepeatInterval, marked with mjpegRepeatHeader.
+func TestHandleStream_StaticSourceRepeatsTheLastFrameMarked(t *testing.T) {
+	t.Parallel()
+
+	d := newTestDaemon(t, pixy.DesiredTracking, testVideoDev, testHIDDev, withLoopingStreamSource())
+	server := newTestWebServer(t, d)
+
+	resp := openStreamRequest(t, server) //nolint:bodyclose // closed in its cleanup
+	assertStatusCode(t, resp, http.StatusOK)
+
+	repeatPart := slices.Concat(
+		[]byte("Content-Type: image/jpeg\r\n"+mjpegRepeatHeader+": 1\r\nContent-Length: "+
+			strconv.Itoa(len(testJPEGFrame))+"\r\n\r\n"),
+		testJPEGFrame,
+		[]byte(mjpegPartEnd),
+	)
+
+	start := time.Now()
+
+	readUntilContains(t, resp.Body, repeatPart)
+
+	if elapsed := time.Since(start); elapsed > streamRepeatInterval+2*time.Second {
+		t.Errorf("the marked repeat took %v, want about %v", elapsed, streamRepeatInterval)
+	}
+}
+
 func TestHandleStream_RefusedInPrivacyMode(t *testing.T) {
 	t.Parallel()
 

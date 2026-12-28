@@ -301,21 +301,45 @@ func serveFrames(ctx context.Context, viewer io.Writer, flusher http.Flusher, su
 
 	flusher.Flush()
 
+	// last is the newest frame this viewer got; it is re-sent, marked as a
+	// repeat, whenever nothing new arrived for streamRepeatInterval.
+	var last []byte
+
+	keepalive := time.NewTicker(streamRepeatInterval)
+	defer keepalive.Stop()
+
 	for {
+		var (
+			frame  []byte
+			repeat bool
+		)
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-sub.ended:
 			return
-		case frame := <-sub.frames:
-			stalled.Reset(streamWriteTimeout)
-
-			written := writeMJPEGPart(viewer, flusher, frame)
-
-			// A fired timer has set a past deadline: the connection is done.
-			if !stalled.Stop() || !written {
-				return
+		case frame = <-sub.frames:
+			last = frame
+		case <-keepalive.C:
+			if last == nil {
+				continue
 			}
+
+			frame, repeat = last, true
+		}
+
+		stalled.Reset(streamWriteTimeout)
+
+		written := writeMJPEGPart(viewer, flusher, frame, repeat)
+
+		// A fired timer has set a past deadline: the connection is done.
+		if !stalled.Stop() || !written {
+			return
+		}
+
+		if !repeat {
+			keepalive.Reset(streamRepeatInterval)
 		}
 	}
 }
@@ -358,15 +382,34 @@ func viewerController(viewer io.Writer) *http.ResponseController {
 const (
 	mjpegOpeningBoundary = "--frame\r\n"
 	mjpegPartEnd         = "\r\n--frame\r\n"
+	// mjpegRepeatHeader marks a part that re-sends a frame the viewer
+	// already has.
+	mjpegRepeatHeader = "X-Frame-Repeat"
 )
 
+// streamRepeatInterval is how long a viewer may go without a part: the hub
+// sends only new frames, so on a static scene nothing would flow at all. A
+// browser shows a multipart image (and fires its load event) only once the
+// part after it starts, so a viewer that got one frame and then silence would
+// show nothing; re-sending the last frame, marked as a repeat, keeps every
+// viewer current without counting a repeat as a capture.
+const streamRepeatInterval = time.Second
+
 // writeMJPEGPart writes one frame as a multipart part, closed by the next
-// boundary, and flushes it. It reports false once the viewer's connection
-// failed.
-func writeMJPEGPart(viewer io.Writer, flusher http.Flusher, frame []byte) bool {
+// boundary, and flushes it. A repeat (the keepalive re-send of a frame the
+// viewer already has) carries the part header mjpegRepeatHeader, so a
+// consumer that counts captures can skip it. It reports false once the
+// viewer's connection failed.
+func writeMJPEGPart(viewer io.Writer, flusher http.Flusher, frame []byte, repeat bool) bool {
+	marker := ""
+	if repeat {
+		marker = mjpegRepeatHeader + ": 1\r\n"
+	}
+
 	if _, headerErr := fmt.Fprintf(
 		viewer,
-		"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n",
+		"Content-Type: image/jpeg\r\n%sContent-Length: %d\r\n\r\n",
+		marker,
 		len(frame),
 	); headerErr != nil {
 		return false

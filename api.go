@@ -725,8 +725,9 @@ func streamDescription() string {
 
 	text.WriteString("A Motion-JPEG stream of the live view. Any number of viewers share one capture (one ffmpeg " +
 		"process): viewers come and go without interrupting the others, a slow viewer skips frames instead of " +
-		"holding the others back, and a frame identical to the previous one is not sent again. Privacy ends " +
-		"every stream. Answers 503 with ")
+		"holding the others back, and a frame identical to the previous one is not sent again. While nothing " +
+		"new arrives, the last frame is re-sent once a second with the part header `X-Frame-Repeat: 1`, so a " +
+		"consumer that counts captures can skip it. Privacy ends every stream. Answers 503 with ")
 
 	for index, refusal := range streamRefusals {
 		switch {

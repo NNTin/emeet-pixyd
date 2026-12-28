@@ -340,7 +340,7 @@ func (pump *framePump) run(ctx context.Context) {
 			return false
 		}
 
-		return writeMJPEGPart(pump.viewer, pump.viewer, frame)
+		return writeMJPEGPart(pump.viewer, pump.viewer, frame, false)
 	})
 }
 

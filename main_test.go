@@ -281,11 +281,10 @@ func noopDependencies() Dependencies {
 
 func newDaemonForStateTest(cfg pixy.Config, state pixy.State) *Daemon {
 	return &Daemon{
-		mu:         sync.RWMutex{},
-		config:     cfg,
-		state:      state,
-		streamSema: make(chan struct{}, 1),
-		deps:       noopDependencies(),
+		mu:     sync.RWMutex{},
+		config: cfg,
+		state:  state,
+		deps:   noopDependencies(),
 	}
 }
 
@@ -322,7 +321,6 @@ func newTestDaemon(
 		hidrawDev:     hidrawDev,
 		debounceInUse: 0,
 		debounceIdle:  0,
-		streamSema:    make(chan struct{}, 1),
 		broadcaster:   NewBroadcaster(),
 		deps: Dependencies{
 			commander:      realCommandRunner{},

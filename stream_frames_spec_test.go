@@ -326,7 +326,18 @@ func newViewerPump(input []byte) *framePump {
 func (pump *framePump) run(ctx context.Context) {
 	GinkgoHelper()
 
-	pump.server.writeFrames(pump.viewer, pump.reader, pump.viewer, ctx)
+	// The two production halves of the stream, composed synchronously: the
+	// capture pump publishes each frame through the hub (which caches it),
+	// and the viewer's writer sends it as a multipart part.
+	hub := pump.daemon.frameHub()
+
+	pumpFrames(ctx, pump.reader, func(frame []byte) bool {
+		if !hub.publish(nil, frame) {
+			return false
+		}
+
+		return writeMJPEGPart(pump.viewer, pump.viewer, frame)
+	})
 }
 
 // expectDelivered asserts that the viewer received exactly frames, each once

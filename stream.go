@@ -291,7 +291,15 @@ func serveFrames(ctx context.Context, viewer io.Writer, flusher http.Flusher, su
 	stalled := time.AfterFunc(streamWriteTimeout, func() {
 		abortViewerWrite(controller, "viewer stalled")
 	})
-	stalled.Stop()
+	// The opening boundary is the first body write: it sits under the same
+	// watchdog as every part, so a viewer stalled from the first byte is
+	// aborted too.
+	_, openErr := io.WriteString(viewer, mjpegOpeningBoundary)
+	if !stalled.Stop() || openErr != nil {
+		return
+	}
+
+	flusher.Flush()
 
 	for {
 		select {
@@ -342,12 +350,23 @@ func viewerController(viewer io.Writer) *http.ResponseController {
 	return http.NewResponseController(responseWriter)
 }
 
-// writeMJPEGPart writes one frame as a multipart part and flushes it. It
-// reports false once the viewer's connection failed.
+// mjpegOpeningBoundary starts the multipart body. Every part ends with the
+// next boundary (mjpegPartEnd), so a viewer knows a part is complete the
+// moment it is flushed: a browser renders a multipart part only once the
+// boundary after it arrives, and with repeats held back that boundary could
+// otherwise wait for the next new frame (with a static source, for ever).
+const (
+	mjpegOpeningBoundary = "--frame\r\n"
+	mjpegPartEnd         = "\r\n--frame\r\n"
+)
+
+// writeMJPEGPart writes one frame as a multipart part, closed by the next
+// boundary, and flushes it. It reports false once the viewer's connection
+// failed.
 func writeMJPEGPart(viewer io.Writer, flusher http.Flusher, frame []byte) bool {
 	if _, headerErr := fmt.Fprintf(
 		viewer,
-		"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n",
+		"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n",
 		len(frame),
 	); headerErr != nil {
 		return false
@@ -357,7 +376,7 @@ func writeMJPEGPart(viewer io.Writer, flusher http.Flusher, frame []byte) bool {
 		return false
 	}
 
-	if _, sepErr := fmt.Fprint(viewer, "\r\n"); sepErr != nil {
+	if _, endErr := io.WriteString(viewer, mjpegPartEnd); endErr != nil {
 		return false
 	}
 

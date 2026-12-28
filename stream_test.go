@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,8 +216,17 @@ func TestHandleStream_FramesFromStreamSource(t *testing.T) {
 		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
 
-	// The source loops one frame; the hub sends it once and holds repeats back.
-	readUntilContains(t, resp.Body, testJPEGFrame)
+	// The source loops one frame; the hub sends it once and holds repeats
+	// back. The part must arrive closed by the next boundary: a browser
+	// renders a multipart part only once that boundary is there, so a part
+	// left open would never show while the source repeats.
+	partHeader := "Content-Type: image/jpeg\r\nContent-Length: " + strconv.Itoa(len(testJPEGFrame)) + "\r\n\r\n"
+	wantPart := slices.Concat(
+		[]byte(mjpegOpeningBoundary+partHeader),
+		testJPEGFrame,
+		[]byte(mjpegPartEnd),
+	)
+	readUntilContains(t, resp.Body, wantPart)
 
 	snapshot := getStream(t, server.URL+"/api/snapshot")
 	defer snapshot.Body.Close()

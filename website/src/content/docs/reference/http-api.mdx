@@ -377,7 +377,8 @@ reads the camera however many viewers are connected. Viewers come and go
 without interrupting the others; a viewer that reads slowly skips frames
 instead of holding the others back, and one that stops reading for 30 s is
 dropped. A frame byte-identical to the previous one is not sent again, so
-every part of the stream is a new capture. Viewers that arrive while the
+every part of the stream is a new capture. Each part ends with the next
+boundary, so a part is complete as soon as it arrives. Viewers that arrive while the
 capture starts (several clients reconnecting after privacy, say) share that
 one start and its outcome: the daemon spawns ffmpeg at most once per second
 and makes a request inside that window wait for it instead of refusing it. If

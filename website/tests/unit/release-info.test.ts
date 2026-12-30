@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import release from "../../src/data/release.json";
 
 // scripts/release-info.mjs fires main() at import time without awaiting it,
 // so every case re-imports the script with vi.resetModules and drives it
@@ -17,7 +16,11 @@ vi.mock("node:fs/promises", () => ({ readFile, writeFile }));
 const CONFIG_FIXTURE =
   'export const siteConfig = { github: "https://github.com/LarsArtmann/emeet-pixyd" } as const;\n';
 
-// The fixture mirrors today's latest release: no armv7 asset yet.
+// The fixture is a release without an armv7 asset (the v0.7.0 shape), the
+// case the hero's build-from-source fallback exists for. It deliberately does
+// not read src/data/release.json: CI refreshes that file from the live API
+// before the tests run, and v0.8.0 (2026-12-30) is the first release that
+// ships armv7, so a pin on the committed file broke every website build.
 const RELEASE_FIXTURE = {
   tag_name: "v0.7.0",
   published_at: "2026-12-20T18:30:00Z",
@@ -113,7 +116,6 @@ describe("release-info.mjs", () => {
     const written = JSON.parse(String(payload)) as { assets: Record<string, number> };
 
     expect(ARMV7_ASSET in written.assets, "the written assets map has no armv7 key").toBe(false);
-    expect(ARMV7_ASSET in release.assets, "the committed release.json also lacks armv7").toBe(false);
     // HeroSection.astro probes the armv7 asset with `armv7Asset in
     // release.assets` and falls back to the build-from-source anchor; pin that
     // the key it checks is exactly the key this script may omit.

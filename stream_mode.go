@@ -69,17 +69,20 @@ func (d *Daemon) reassertCameraModeForStream() {
 }
 
 // appendTrackingStreamNote appends trackingNeedsStreamNote to a status text
-// while the camera is set to tracking, is online, and neither the daemon's
-// capture nor a detected call is running; otherwise the output stays
-// byte-identical (the rule appendDegradedLines follows).
+// while the camera is set to tracking, is online and controllable (without a
+// HID node no mode reaches the camera, so a stream would not start tracking
+// either), and neither the daemon's capture nor a detected call is running;
+// otherwise the output stays byte-identical (the rule appendDegradedLines
+// follows).
 func (d *Daemon) appendTrackingStreamNote(status string) string {
 	d.mu.RLock()
 	tracking := d.state.Camera == pixy.DesiredTracking
 	online := d.videoDev != ""
+	controllable := d.hidrawDev != ""
 	inCall := d.state.InCall
 	d.mu.RUnlock()
 
-	if !tracking || !online || inCall || d.frameHub().Capturing() {
+	if !tracking || !online || !controllable || inCall || d.frameHub().Capturing() {
 		return status
 	}
 

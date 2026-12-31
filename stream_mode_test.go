@@ -197,20 +197,35 @@ func TestAppendTrackingStreamNote(t *testing.T) {
 		name     string
 		camera   pixy.DesiredCameraMode
 		videoDev string
+		hidraw   string
 		inCall   bool
 		want     bool
 	}{
-		{name: "tracking without a stream", camera: pixy.DesiredTracking, videoDev: testVideoDev, want: true},
-		{name: "idle", camera: pixy.DesiredIdle, videoDev: testVideoDev, want: false},
-		{name: "offline", camera: pixy.DesiredTracking, videoDev: "", want: false},
-		{name: "in a call", camera: pixy.DesiredTracking, videoDev: testVideoDev, inCall: true, want: false},
+		{
+			name:     "tracking without a stream",
+			camera:   pixy.DesiredTracking,
+			videoDev: testVideoDev,
+			hidraw:   testHIDDev,
+			want:     true,
+		},
+		{name: "idle", camera: pixy.DesiredIdle, videoDev: testVideoDev, hidraw: testHIDDev, want: false},
+		{name: "offline", camera: pixy.DesiredTracking, videoDev: "", hidraw: testHIDDev, want: false},
+		{name: "no HID node", camera: pixy.DesiredTracking, videoDev: testVideoDev, hidraw: "", want: false},
+		{
+			name:     "in a call",
+			camera:   pixy.DesiredTracking,
+			videoDev: testVideoDev,
+			hidraw:   testHIDDev,
+			inCall:   true,
+			want:     false,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			d := newTestDaemon(t, tt.camera, tt.videoDev, testHIDDev, withInCall(tt.inCall))
+			d := newTestDaemon(t, tt.camera, tt.videoDev, tt.hidraw, withInCall(tt.inCall))
 
 			got := d.appendTrackingStreamNote(status)
 			if has := strings.Contains(got, trackingNeedsStreamNote); has != tt.want {
